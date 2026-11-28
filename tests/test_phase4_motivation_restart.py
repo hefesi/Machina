@@ -226,5 +226,49 @@ class Phase4MotivationRestartTests(unittest.TestCase):
                 brain.close()
 
 
+    def test_restore_fails_closed_when_latest_feedback_is_corrupt_despite_older_valid_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            brain = VirtualBrain(Path(directory) / "brain.sqlite")
+            try:
+                brain.motivation_system = MotivationSystem(
+                    drives=[MotivationalDrive("curiosity", level=0.2)]
+                )
+                brain.motivation_system.step()
+                original_state = brain.motivation_system.snapshot()
+
+                older_system = MotivationSystem(
+                    drives=[MotivationalDrive("curiosity", level=0.8)]
+                )
+                older_system.step()
+                older_snapshot = older_system.snapshot()
+                latest_snapshot = brain.motivation_system.snapshot()
+                self.assertEqual(1, latest_snapshot["timestep"])
+                self.assertEqual(1, older_snapshot["timestep"])
+
+                brain.store.artifacts_for_event_types = lambda _event_types: [
+                    SimpleNamespace(data={
+                        "timestep": older_snapshot["timestep"],
+                        "motivation_snapshot": older_snapshot,
+                    }),
+                    SimpleNamespace(data={
+                        # bool compares equal to 1 in Python, but is not a valid timestep.
+                        "timestep": True,
+                        "motivation_snapshot": latest_snapshot,
+                    }),
+                ]
+
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "persisted motivation feedback timestep must be a non-negative integer",
+                ):
+                    brain._restore_latest_motivation_snapshot()
+
+                # A corrupt newest record must not silently roll state back to
+                # an older, otherwise valid motivation snapshot.
+                self.assertEqual(original_state, brain.motivation_system.snapshot())
+            finally:
+                brain.close()
+
+
 if __name__ == "__main__":
     unittest.main()
