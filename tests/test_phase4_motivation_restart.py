@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from machina import (
     AutonomyContext,
@@ -191,6 +192,38 @@ class Phase4MotivationRestartTests(unittest.TestCase):
                 second_brain.close()
                 second_learner.close()
                 second_goals.close()
+
+
+    def test_restore_rejects_non_integer_recorded_timestep_even_when_equal_to_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            brain = VirtualBrain(Path(directory) / "brain.sqlite")
+            try:
+                brain.motivation_system = MotivationSystem(
+                    drives=[MotivationalDrive("curiosity")]
+                )
+                brain.motivation_system.step()
+                snapshot = brain.motivation_system.snapshot()
+                original_state = brain.motivation_system.snapshot()
+
+                for invalid_timestep in (True, 1.0):
+                    with self.subTest(timestep=invalid_timestep):
+                        brain.store.artifacts_for_event_types = lambda _event_types: [
+                            SimpleNamespace(data={
+                                "timestep": invalid_timestep,
+                                "motivation_snapshot": snapshot,
+                            })
+                        ]
+                        with self.assertRaisesRegex(
+                            ValueError,
+                            "persisted motivation feedback timestep must be a non-negative integer",
+                        ):
+                            brain._restore_latest_motivation_snapshot()
+                        self.assertEqual(
+                            original_state,
+                            brain.motivation_system.snapshot(),
+                        )
+            finally:
+                brain.close()
 
 
 if __name__ == "__main__":
