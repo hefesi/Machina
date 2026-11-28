@@ -1779,7 +1779,16 @@ class VirtualBrain:
         snapshot = latest.data.get("motivation_snapshot")
         if not isinstance(snapshot, Mapping):
             raise ValueError("latest persisted motivation feedback is missing its snapshot")
-        if latest.data.get("timestep") != snapshot.get("timestep"):
+        recorded_timestep = latest.data.get("timestep")
+        if (
+            isinstance(recorded_timestep, bool)
+            or not isinstance(recorded_timestep, int)
+            or recorded_timestep < 0
+        ):
+            raise ValueError(
+                "persisted motivation feedback timestep must be a non-negative integer"
+            )
+        if recorded_timestep != snapshot.get("timestep"):
             raise ValueError("persisted motivation feedback timestep does not match its snapshot")
         self._restore_motivation_snapshot(snapshot)
 
