@@ -489,8 +489,11 @@ rehydrated from the durable snapshot.
 If the journal has no motivation feedback yet, the supplied initial
 configuration remains authoritative. If the latest feedback event is malformed
 or its recorded timestep disagrees with its snapshot, construction fails closed
-instead of silently starting from stale defaults. A brain constructed without
-a `MotivationSystem` does not enable motivation implicitly.
+instead of silently starting from stale defaults. The event's separate timestep
+field must itself be a non-negative integer; booleans and floats are rejected
+even when Python equality would treat them as equal to an integer snapshot value.
+A brain constructed without a `MotivationSystem` does not enable motivation
+implicitly.
 
 This complements the existing resume path: a paused cycle still reuses its
 persisted `motivation.feedback_applied` event without applying the same
