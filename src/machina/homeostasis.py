@@ -194,3 +194,21 @@ class HomeostaticRegulator:
             raise ValueError("invalid last_cycle_id")
         regulator._last_cycle_id = last
         return regulator
+
+    def restore_snapshot(self, data: Mapping[str, Any]) -> None:
+        """Restore temporal state while preserving this regulator and SelfModel identity.
+
+        The caller's rule configuration is immutable for this restoration. A
+        snapshot produced by different rules or a different persistence horizon
+        is rejected rather than silently changing the active homeostatic policy.
+        """
+        restored = self.from_snapshot(self.self_model, data)
+        if (
+            restored.rules != self.rules
+            or restored.persistence_cycles != self.persistence_cycles
+        ):
+            raise ValueError(
+                "HomeostaticRegulator snapshot configuration does not match"
+            )
+        self._streaks = restored._streaks
+        self._last_cycle_id = restored._last_cycle_id

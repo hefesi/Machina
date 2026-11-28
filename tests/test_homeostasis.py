@@ -159,6 +159,34 @@ class HomeostaticRegulatorTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unsupported HomeostaticRegulator snapshot"):
                     HomeostaticRegulator.from_snapshot(self.model, malformed)
 
+    def test_restore_snapshot_preserves_regulator_and_self_model_identity(self):
+        self.observe("c1", 0.8)
+        self.regulator.assess()
+        restored = HomeostaticRegulator(
+            self.model, {"prediction_error": self.rule}, persistence_cycles=2
+        )
+        restored.restore_snapshot(self.regulator.snapshot())
+        self.assertIs(self.model, restored.self_model)
+        self.assertEqual(self.regulator.snapshot(), restored.snapshot())
+
+    def test_restore_snapshot_rejects_changed_policy_without_mutation(self):
+        self.observe("c1", 0.8)
+        self.regulator.assess()
+        changed_rule = HomeostaticRule(
+            "internal.mnn.prediction_error", "memory",
+            lower=0.1, upper=0.4, below_adjustment=-0.05,
+            above_adjustment=0.12,
+        )
+        changed = HomeostaticRegulator(
+            self.model, {"prediction_error": changed_rule}, persistence_cycles=2
+        )
+        before = changed.snapshot()
+        with self.assertRaisesRegex(
+            ValueError, "snapshot configuration does not match"
+        ):
+            changed.restore_snapshot(self.regulator.snapshot())
+        self.assertEqual(before, changed.snapshot())
+
     def test_assessment_is_read_only_and_cycle_is_idempotency_guarded(self):
         self.observe("c1", 0.8)
         before = self.model.snapshot()

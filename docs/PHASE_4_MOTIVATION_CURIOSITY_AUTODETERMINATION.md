@@ -502,3 +502,24 @@ that same durable state. The longitudinal regression exercises two curiosity
 decisions separated by a process restart and verifies that the restored
 motivational feedback and the next homeostatic proposal reach both selector
 preview and final autonomy scoring.
+
+## Durable homeostatic-regulator continuity across VirtualBrain restarts
+
+`VirtualBrain` can optionally receive the existing `HomeostaticRegulator` instance.
+When a matching `HomeostaticProposal` is supplied for a deliberated cycle, the
+brain stores the regulator snapshot in the append-only `goal.deliberated`
+journal artifact. A newly constructed brain restores the latest such snapshot
+into the supplied regulator object before another proposal is assessed.
+
+Restoration preserves the caller's regulator and `SelfModel` object identities.
+The configured rules and persistence horizon must match the stored snapshot;
+a malformed or incompatible latest snapshot fails closed rather than silently
+resetting streaks or changing policy. The proposal cycle ID must match the
+regulator's latest assessed cycle before its snapshot is recorded.
+
+The caller remains responsible for updating and durably restoring the
+`SelfModel` that supplies telemetry. The brain persists the regulator's
+temporal streak state, not caller-owned telemetry or observations. Without the
+optional regulator parameter, existing proposal-only behavior is unchanged.
+This integration only records and restores internal regulation state; it does
+not execute actions or grant external permissions.

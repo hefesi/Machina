@@ -23,7 +23,7 @@ from .fragment_memory import FragmentMemory
 from .autonomy import AutonomyContext
 from .deliberation import InternalDeliberator
 from .mnn_memory_retrieval_feedback import MNNMemoryRetrievalFeedback
-from .homeostasis import HomeostaticProposal
+from .homeostasis import HomeostaticProposal, HomeostaticRegulator
 from .self_history_influence import SelfHistoryInfluence
 from .mnn_strategy_event_bridge import MNNStrategyEventBridge
 from .curiosity import CuriosityInvestigationStore
@@ -80,6 +80,7 @@ class VirtualBrain:
         internal_deliberator: InternalDeliberator | None = None,
         curiosity_investigation_path: str | Path | None = None,
         motivation_system: MotivationSystem | None = None,
+        homeostatic_regulator: HomeostaticRegulator | None = None,
         causal_experiment_store: CausalExperimentStore | None = None,
         curiosity_goal_coordinator: CuriosityGoalCoordinator | None = None,
     ) -> None:
@@ -93,12 +94,19 @@ class VirtualBrain:
         if motivation_system is not None and not isinstance(motivation_system, MotivationSystem):
             raise TypeError("motivation_system must be a MotivationSystem")
         self.motivation_system = motivation_system
-        if self.motivation_system is not None:
-            try:
+        if homeostatic_regulator is not None and not isinstance(
+            homeostatic_regulator, HomeostaticRegulator
+        ):
+            raise TypeError("homeostatic_regulator must be a HomeostaticRegulator")
+        self.homeostatic_regulator = homeostatic_regulator
+        try:
+            if self.motivation_system is not None:
                 self._restore_latest_motivation_snapshot()
-            except Exception:
-                self.store.close()
-                raise
+            if self.homeostatic_regulator is not None:
+                self._restore_latest_homeostatic_regulator_snapshot()
+        except Exception:
+            self.store.close()
+            raise
         if causal_experiment_store is not None and not isinstance(causal_experiment_store, CausalExperimentStore):
             raise TypeError("causal_experiment_store must be a CausalExperimentStore")
         self.causal_experiment_store = causal_experiment_store
@@ -325,6 +333,7 @@ class VirtualBrain:
             external_drive_adjustment_sources.append(drive_adjustments)
             final_drive_adjustment_sources.append(drive_adjustments)
         homeostasis_trace = None
+        homeostatic_regulator_snapshot = None
         if homeostatic_proposal is not None:
             if not isinstance(homeostatic_proposal, HomeostaticProposal):
                 raise TypeError("homeostatic_proposal must be a HomeostaticProposal")
@@ -343,6 +352,12 @@ class VirtualBrain:
                 "evidence_refs": list(homeostatic_proposal.evidence_refs),
                 "rationale": list(homeostatic_proposal.rationale),
             }
+            if self.homeostatic_regulator is not None:
+                homeostatic_regulator_snapshot = self.homeostatic_regulator.snapshot()
+                if homeostatic_regulator_snapshot.get("last_cycle_id") != homeostatic_proposal.cycle_id:
+                    raise ValueError(
+                        "homeostatic proposal must match the configured regulator's latest assessment"
+                    )
         selected_cycle_id = cycle_id or (
             homeostatic_proposal.cycle_id
             if homeostatic_proposal is not None
@@ -549,24 +564,27 @@ class VirtualBrain:
                     curiosity_investigation,
                     source_refs=list(dict.fromkeys(source_refs)),
                 )
+        trace_data = {
+            "description": selected.description,
+            "priority": round(selected.urgency * 100),
+            "constraints": [],
+            "success_criteria": [],
+            "internal_goal_id": selected.goal_id,
+            "persistent_goal_record_id": deliberation.persistent_record_id,
+            "selected_source": deliberation.selected_source,
+            "deliberation": deliberation.to_dict(),
+            "homeostatic_regulation": homeostasis_trace,
+            "self_history_influence": self_history_trace,
+            "curiosity_context": curiosity_trace,
+            "strategy_guidance": strategy_guidance,
+        }
+        if homeostatic_regulator_snapshot is not None:
+            trace_data["homeostatic_regulator_snapshot"] = homeostatic_regulator_snapshot
         trace = Artifact.create(
             ContractKind.GOAL,
             cycle_id=cycle_id,
             producer="internal_deliberator",
-            data={
-                "description": selected.description,
-                "priority": round(selected.urgency * 100),
-                "constraints": [],
-                "success_criteria": [],
-                "internal_goal_id": selected.goal_id,
-                "persistent_goal_record_id": deliberation.persistent_record_id,
-                "selected_source": deliberation.selected_source,
-                "deliberation": deliberation.to_dict(),
-                "homeostatic_regulation": homeostasis_trace,
-                "self_history_influence": self_history_trace,
-                "curiosity_context": curiosity_trace,
-                "strategy_guidance": strategy_guidance,
-            },
+            data=trace_data,
             input_refs=[active_goal.id],
             source_refs=active_goal.source_refs,
             epistemic_status=EpistemicStatus.INFERRED,
@@ -838,6 +856,20 @@ class VirtualBrain:
             snapshot = change.get("snapshot", {})
             if not isinstance(snapshot, Mapping) or not ({"network", "units"} & set(snapshot)):
                 errors.append("MNN plasticity does not contain a restorable organism snapshot")
+
+        deliberated = by_type.get("goal.deliberated")
+        if deliberated and "homeostatic_regulator_snapshot" in deliberated.data:
+            snapshot = deliberated.data["homeostatic_regulator_snapshot"]
+            homeostasis = deliberated.data.get("homeostatic_regulation")
+            if not isinstance(snapshot, Mapping):
+                errors.append("homeostatic regulator snapshot must be a mapping")
+            elif not isinstance(homeostasis, Mapping):
+                errors.append("homeostatic regulator snapshot has no matching proposal")
+            elif (
+                snapshot.get("last_cycle_id") != cycle_id
+                or homeostasis.get("cycle_id") != cycle_id
+            ):
+                errors.append("homeostatic regulator snapshot is not anchored to the deliberated cycle")
 
         motivation_feedback = by_type.get("motivation.feedback_applied")
         if motivation_feedback:
@@ -1791,6 +1823,19 @@ class VirtualBrain:
         if recorded_timestep != snapshot.get("timestep"):
             raise ValueError("persisted motivation feedback timestep does not match its snapshot")
         self._restore_motivation_snapshot(snapshot)
+
+    def _restore_latest_homeostatic_regulator_snapshot(self) -> None:
+        """Restore the latest regulator streak snapshot from deliberation history."""
+        if self.homeostatic_regulator is None:
+            return
+        deliberations = self.store.artifacts_for_event_types(("goal.deliberated",))
+        snapshots = [
+            artifact.data["homeostatic_regulator_snapshot"]
+            for artifact in deliberations
+            if "homeostatic_regulator_snapshot" in artifact.data
+        ]
+        if snapshots:
+            self.homeostatic_regulator.restore_snapshot(snapshots[-1])
 
     def _restore_motivation_snapshot(self, snapshot: Mapping[str, Any]) -> None:
         """Restore persisted drive values without breaking organism object identity."""
