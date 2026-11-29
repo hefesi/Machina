@@ -164,6 +164,68 @@ class HomeostaticRestartIntegrationTests(unittest.TestCase):
             second_learner.close()
             second_goals.close()
 
+    def test_stale_telemetry_does_not_reinforce_persistence_after_restart(self) -> None:
+        self.self_model.update(
+            {"internal.mnn.prediction_error": 0.8},
+            cycle_id="stale-homeostasis-cycle-1",
+            evidence_refs={"internal.mnn.prediction_error": "telemetry:stale-cycle-1"},
+        )
+        first_regulator = HomeostaticRegulator(
+            self.self_model, {"prediction_error": self.rule}, persistence_cycles=2
+        )
+        first_proposal = first_regulator.assess()
+        self.assertEqual(1, first_proposal.persistence["prediction_error"])
+
+        first_brain, first_goals, _ = self._build_brain(
+            first_regulator, curiosity=False
+        )
+        try:
+            first_brain.run_deliberated_cycle(
+                "Persist the first observed homeostatic sample.",
+                AutonomyContext(memory_count=1),
+                homeostatic_proposal=first_proposal,
+            )
+        finally:
+            first_brain.close()
+            first_goals.close()
+
+        restored_regulator = HomeostaticRegulator(
+            self.self_model, {"prediction_error": self.rule}, persistence_cycles=2
+        )
+        second_brain, second_goals, _ = self._build_brain(
+            restored_regulator, curiosity=False
+        )
+        try:
+            # Advance the SelfModel cycle without refreshing this metric. Its
+            # old observed value must not count as a second independent sample.
+            self.self_model.update({}, cycle_id="stale-homeostasis-cycle-2")
+            proposal = restored_regulator.assess()
+            self.assertEqual({}, dict(proposal.adjustments))
+            self.assertEqual(0, proposal.persistence["prediction_error"])
+            self.assertIn("no current observed telemetry", proposal.rationale[0])
+
+            result = second_brain.run_deliberated_cycle(
+                "Record that no fresh telemetry was available.",
+                AutonomyContext(memory_count=1),
+                homeostatic_proposal=proposal,
+            )
+            trace = next(
+                event.artifact for event in result.events
+                if event.event_type == "goal.deliberated"
+            )
+            self.assertEqual(
+                0,
+                trace.data["homeostatic_regulator_snapshot"]["streaks"]["prediction_error"]["count"],
+            )
+            self.assertEqual(
+                {},
+                trace.data["homeostatic_regulation"]["adjustments"],
+            )
+            self.assertTrue(second_brain.audit_cycle(result.cycle_id).valid)
+        finally:
+            second_brain.close()
+            second_goals.close()
+
 
 if __name__ == "__main__":
     unittest.main()
