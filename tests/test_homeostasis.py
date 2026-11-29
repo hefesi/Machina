@@ -58,6 +58,29 @@ class HomeostaticRegulatorTests(unittest.TestCase):
         self.assertEqual({}, result.adjustments)
         self.assertEqual((), result.evidence_refs)
 
+    def test_stale_observation_does_not_advance_homeostatic_persistence(self):
+        self.observe("c1", 0.8)
+        first = self.regulator.assess()
+        self.assertEqual(1, first.persistence["prediction_error"])
+
+        # A new SelfModel cycle without a fresh sample must not count the old
+        # observed value as another independent persistence observation.
+        self.model.update({}, cycle_id="c2")
+        missing = self.regulator.assess()
+        self.assertEqual({}, missing.adjustments)
+        self.assertEqual(0, missing.persistence["prediction_error"])
+        self.assertIn("no current observed telemetry", missing.rationale[0])
+
+        self.observe("c3", 0.9)
+        third = self.regulator.assess()
+        self.assertEqual({}, third.adjustments)
+        self.assertEqual(1, third.persistence["prediction_error"])
+
+        self.observe("c4", 0.9)
+        fourth = self.regulator.assess()
+        self.assertEqual({"error_recovery": 0.12}, fourth.adjustments)
+        self.assertEqual(2, fourth.persistence["prediction_error"])
+
     def test_multiple_rules_for_one_drive_aggregate_order_independently(self):
         low_metric = HomeostaticRule(
             "metric.low", "memory",
@@ -194,6 +217,15 @@ class HomeostaticRegulatorTests(unittest.TestCase):
         self.assertEqual(before, self.model.snapshot())
         with self.assertRaises(ValueError):
             self.regulator.assess(cycle_id="c1")
+
+    def test_assessment_rejects_cycle_id_that_does_not_match_current_self_model_cycle(self):
+        self.observe("c1", 0.8)
+        before = self.regulator.snapshot()
+        with self.assertRaisesRegex(ValueError, "must match the current SelfModel cycle"):
+            self.regulator.assess(cycle_id="stale-cycle")
+        self.assertEqual(before, self.regulator.snapshot())
+        result = self.regulator.assess()
+        self.assertEqual(1, result.persistence["prediction_error"])
 
     def test_falsey_explicit_cycle_ids_are_rejected_without_advancing_streak(self):
         self.observe("c1", 0.8)
