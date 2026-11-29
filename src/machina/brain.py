@@ -84,6 +84,19 @@ class VirtualBrain:
         causal_experiment_store: CausalExperimentStore | None = None,
         curiosity_goal_coordinator: CuriosityGoalCoordinator | None = None,
     ) -> None:
+        if curiosity_goal_coordinator is not None and not isinstance(
+            curiosity_goal_coordinator, CuriosityGoalCoordinator
+        ):
+            raise TypeError("curiosity_goal_coordinator must be a CuriosityGoalCoordinator")
+        if (
+            curiosity_goal_coordinator is not None
+            and internal_deliberator is not None
+            and curiosity_goal_coordinator.controller
+            is not getattr(internal_deliberator, "controller", None)
+        ):
+            raise ValueError(
+                "curiosity_goal_coordinator and internal_deliberator must share the same AutonomyController"
+            )
         self.store = EventStore(storage_path)
         self.strategy_events = MNNStrategyEventBridge(self.store)
         self.cognition = cognition or DeterministicCognition()
@@ -110,10 +123,6 @@ class VirtualBrain:
         if causal_experiment_store is not None and not isinstance(causal_experiment_store, CausalExperimentStore):
             raise TypeError("causal_experiment_store must be a CausalExperimentStore")
         self.causal_experiment_store = causal_experiment_store
-        if curiosity_goal_coordinator is not None and not isinstance(
-            curiosity_goal_coordinator, CuriosityGoalCoordinator
-        ):
-            raise TypeError("curiosity_goal_coordinator must be a CuriosityGoalCoordinator")
         self.curiosity_goal_coordinator = curiosity_goal_coordinator
         self.curiosity_store = (
             CuriosityInvestigationStore(curiosity_investigation_path)

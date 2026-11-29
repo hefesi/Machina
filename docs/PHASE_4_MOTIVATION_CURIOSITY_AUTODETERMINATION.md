@@ -152,7 +152,11 @@ assert result["execution_performed"] is False
 ```
 
 For a full brain cycle, inject the same controller into the deliberator and
-coordinator, then pass the gap mappings to `run_deliberated_cycle`:
+coordinator, then pass the gap mappings to `run_deliberated_cycle`. VirtualBrain
+enforces this identity contract during construction: if both components are
+configured with different controller instances, construction fails before the
+event journal is opened. This prevents curiosity coordination and final
+deliberation from silently using different autonomy policies.
 
 ```python
 from machina import (

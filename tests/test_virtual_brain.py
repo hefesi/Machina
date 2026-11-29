@@ -1404,5 +1404,37 @@ class VirtualBrainLoopTests(unittest.TestCase):
             goals.close()
 
 
+    def test_curiosity_coordinator_and_deliberator_must_share_controller(self) -> None:
+        from machina.curiosity_coordination import CuriosityGoalCoordinator
+        from machina.goal_outcome_learning import GoalOutcomeLearner
+        from machina.self_model import SelfModel
+        from machina.self_model_learning import SelfModelLearningBridge
+
+        root = self.temporary_directory.name
+        goals = PersistentGoalStore(Path(root) / "mismatched-controller-goals.sqlite")
+        learner = GoalOutcomeLearner(Path(root) / "mismatched-controller-outcomes.sqlite")
+        try:
+            deliberator_controller = AutonomyController()
+            coordinator = CuriosityGoalCoordinator(
+                SelfModelLearningBridge(SelfModel(), learner),
+                AutonomyController(),
+            )
+            with self.assertRaisesRegex(
+                ValueError,
+                "must share the same AutonomyController",
+            ):
+                VirtualBrain(
+                    self.database_path,
+                    internal_deliberator=InternalDeliberator(
+                        deliberator_controller, goals
+                    ),
+                    curiosity_goal_coordinator=coordinator,
+                )
+            self.assertFalse(self.database_path.exists())
+        finally:
+            learner.close()
+            goals.close()
+
+
 if __name__ == "__main__":
     unittest.main()
