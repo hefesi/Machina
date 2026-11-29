@@ -83,12 +83,15 @@ class HomeostaticRegulator:
         self._last_cycle_id: str | None = None
 
     def assess(self, *, cycle_id: str | None = None) -> HomeostaticProposal:
-        """Assess exactly one new SelfModel cycle; duplicate cycles are rejected."""
-        selected_cycle = self.self_model.cycle_id if cycle_id is None else cycle_id
+        """Assess fresh telemetry for exactly the current SelfModel cycle."""
+        model_cycle = self.self_model.cycle_id
+        selected_cycle = model_cycle if cycle_id is None else cycle_id
         if not isinstance(selected_cycle, str) or not selected_cycle.strip():
             if cycle_id is None:
                 raise ValueError("SelfModel has no cycle; supply cycle_id")
             raise ValueError("cycle_id must be a non-empty string")
+        if selected_cycle != model_cycle:
+            raise ValueError("cycle_id must match the current SelfModel cycle")
         if selected_cycle == self._last_cycle_id:
             raise ValueError("cycle_id has already been assessed")
         beliefs = self.self_model.beliefs
@@ -99,7 +102,11 @@ class HomeostaticRegulator:
         rationale: list[str] = []
         for name, rule in self.rules.items():
             belief = beliefs.get(rule.metric_key)
-            if not belief or belief.get("status") != "observed":
+            if (
+                not belief
+                or belief.get("status") != "observed"
+                or belief.get("observed_at_cycle") != selected_cycle
+            ):
                 self._streaks[name] = {"direction": None, "count": 0}
                 rationale.append(f"{name}: no current observed telemetry; streak reset")
                 continue
