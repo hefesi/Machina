@@ -97,6 +97,20 @@ class VirtualBrain:
             raise ValueError(
                 "curiosity_goal_coordinator and internal_deliberator must share the same AutonomyController"
             )
+        # Validate every injected component before opening durable resources.
+        # Invalid configuration must not leave an EventStore connection or file
+        # behind when construction aborts.
+        if motivation_system is not None and not isinstance(motivation_system, MotivationSystem):
+            raise TypeError("motivation_system must be a MotivationSystem")
+        if homeostatic_regulator is not None and not isinstance(
+            homeostatic_regulator, HomeostaticRegulator
+        ):
+            raise TypeError("homeostatic_regulator must be a HomeostaticRegulator")
+        if causal_experiment_store is not None and not isinstance(
+            causal_experiment_store, CausalExperimentStore
+        ):
+            raise TypeError("causal_experiment_store must be a CausalExperimentStore")
+
         self.store = EventStore(storage_path)
         self.strategy_events = MNNStrategyEventBridge(self.store)
         self.cognition = cognition or DeterministicCognition()
@@ -104,13 +118,7 @@ class VirtualBrain:
         self.action_executor = action_executor or AcknowledgeExecutor()
         self.learning = learning or OutcomeLearner()
         self.internal_deliberator = internal_deliberator
-        if motivation_system is not None and not isinstance(motivation_system, MotivationSystem):
-            raise TypeError("motivation_system must be a MotivationSystem")
         self.motivation_system = motivation_system
-        if homeostatic_regulator is not None and not isinstance(
-            homeostatic_regulator, HomeostaticRegulator
-        ):
-            raise TypeError("homeostatic_regulator must be a HomeostaticRegulator")
         self.homeostatic_regulator = homeostatic_regulator
         try:
             if self.motivation_system is not None:
@@ -120,8 +128,6 @@ class VirtualBrain:
         except Exception:
             self.store.close()
             raise
-        if causal_experiment_store is not None and not isinstance(causal_experiment_store, CausalExperimentStore):
-            raise TypeError("causal_experiment_store must be a CausalExperimentStore")
         self.causal_experiment_store = causal_experiment_store
         self.curiosity_goal_coordinator = curiosity_goal_coordinator
         self.curiosity_store = (
