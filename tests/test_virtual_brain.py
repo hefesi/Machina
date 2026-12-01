@@ -43,6 +43,19 @@ class VirtualBrainLoopTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
 
+    def test_invalid_injected_components_fail_before_opening_event_store(self) -> None:
+        invalid_configurations = (
+            {"motivation_system": object()},
+            {"homeostatic_regulator": object()},
+            {"causal_experiment_store": object()},
+        )
+        for index, configuration in enumerate(invalid_configurations):
+            with self.subTest(configuration=tuple(configuration)):
+                database_path = self.database_path.with_name(f"invalid-{index}.sqlite")
+                with self.assertRaises(TypeError):
+                    VirtualBrain(database_path, **configuration)
+                self.assertFalse(database_path.exists())
+
     def test_evaluated_explicit_fulfillment_updates_motivation_once_across_restart(self) -> None:
         def make_motivation():
             return MotivationSystem(drives=[
