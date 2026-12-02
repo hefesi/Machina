@@ -120,26 +120,29 @@ class VirtualBrain:
         self.internal_deliberator = internal_deliberator
         self.motivation_system = motivation_system
         self.homeostatic_regulator = homeostatic_regulator
+        self.causal_experiment_store = causal_experiment_store
+        self.curiosity_goal_coordinator = curiosity_goal_coordinator
+        self.curiosity_store = None
+        self.fragment_memory = None
         try:
             if self.motivation_system is not None:
                 self._restore_latest_motivation_snapshot()
             if self.homeostatic_regulator is not None:
                 self._restore_latest_homeostatic_regulator_snapshot()
+            if curiosity_investigation_path is not None:
+                self.curiosity_store = CuriosityInvestigationStore(curiosity_investigation_path)
+            self.memory = MemoryRepository(self.store)
+            if fragment_memory_path is not None:
+                self.fragment_memory = FragmentMemory(fragment_memory_path)
         except Exception:
+            # Construction owns only the resources it created. Release them in
+            # reverse acquisition order if any later store fails to initialize.
+            if self.fragment_memory is not None:
+                self.fragment_memory.close()
+            if self.curiosity_store is not None:
+                self.curiosity_store.close()
             self.store.close()
             raise
-        self.causal_experiment_store = causal_experiment_store
-        self.curiosity_goal_coordinator = curiosity_goal_coordinator
-        self.curiosity_store = (
-            CuriosityInvestigationStore(curiosity_investigation_path)
-            if curiosity_investigation_path is not None else None
-        )
-        self.memory = MemoryRepository(self.store)
-        self.fragment_memory = (
-            FragmentMemory(fragment_memory_path)
-            if fragment_memory_path is not None
-            else None
-        )
 
     def close(self) -> None:
         if self.fragment_memory is not None:
