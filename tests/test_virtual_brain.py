@@ -56,6 +56,31 @@ class VirtualBrainLoopTests(unittest.TestCase):
                     VirtualBrain(database_path, **configuration)
                 self.assertFalse(database_path.exists())
 
+    def test_later_store_failure_closes_previously_opened_brain_stores(self) -> None:
+        from unittest.mock import patch
+        from machina.curiosity import CuriosityInvestigationStore
+        from machina.event_store import EventStore
+
+        curiosity_path = self.database_path.with_name("rollback-curiosity.sqlite")
+        fragment_path = self.database_path.with_name("rollback-fragments.sqlite")
+        with patch(
+            "machina.brain.FragmentMemory",
+            side_effect=RuntimeError("simulated fragment-store initialization failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "simulated fragment-store"):
+                VirtualBrain(
+                    self.database_path,
+                    curiosity_investigation_path=curiosity_path,
+                    fragment_memory_path=fragment_path,
+                )
+
+        # Both earlier stores must have released their SQLite handles, so a
+        # fresh owner can immediately reopen them after constructor rollback.
+        event_store = EventStore(self.database_path)
+        curiosity_store = CuriosityInvestigationStore(curiosity_path)
+        curiosity_store.close()
+        event_store.close()
+
     def test_evaluated_explicit_fulfillment_updates_motivation_once_across_restart(self) -> None:
         def make_motivation():
             return MotivationSystem(drives=[
