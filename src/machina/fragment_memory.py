@@ -105,187 +105,187 @@ class FragmentMemory:
         self._db = sqlite3.connect(path)
         try:
             self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA busy_timeout = 5000")
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_feedback_batches (
-                operation_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                result_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_fragments (
-                id TEXT PRIMARY KEY,
-                content TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                source_uri TEXT NOT NULL,
-                importance REAL NOT NULL CHECK (importance BETWEEN 0 AND 1),
-                confidence REAL NOT NULL CHECK (confidence BETWEEN 0 AND 1),
-                access_count INTEGER NOT NULL DEFAULT 0 CHECK (access_count >= 0),
-                created_at TEXT NOT NULL,
-                last_accessed_at TEXT NOT NULL,
-                pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
-                tags_json TEXT NOT NULL,
-                related_ids_json TEXT NOT NULL,
-                metadata_json TEXT NOT NULL
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_context_importance (
-                fragment_id TEXT NOT NULL,
-                context_key TEXT NOT NULL,
-                score REAL NOT NULL CHECK (score BETWEEN 0 AND 1),
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (fragment_id, context_key),
-                FOREIGN KEY (fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_context_feedback_batches (
-                operation_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                result_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_context_feedback_events (
-                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                operation_id TEXT NOT NULL,
-                fragment_id TEXT NOT NULL,
-                context_key TEXT NOT NULL,
-                useful INTEGER NOT NULL CHECK (useful IN (0, 1)),
-                before_score REAL NOT NULL CHECK (before_score BETWEEN 0 AND 1),
-                after_score REAL NOT NULL CHECK (after_score BETWEEN 0 AND 1),
-                created_at TEXT NOT NULL,
-                UNIQUE (operation_id, fragment_id),
-                FOREIGN KEY (fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_association_evidence (
-                fragment_a TEXT NOT NULL,
-                fragment_b TEXT NOT NULL,
-                observations INTEGER NOT NULL CHECK (observations >= 1),
-                contexts_json TEXT NOT NULL,
-                last_observed_at TEXT NOT NULL,
-                PRIMARY KEY (fragment_a, fragment_b),
-                CHECK (fragment_a < fragment_b),
-                FOREIGN KEY (fragment_a) REFERENCES memory_fragments(id) ON DELETE CASCADE,
-                FOREIGN KEY (fragment_b) REFERENCES memory_fragments(id) ON DELETE CASCADE
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_association_context_evidence (
-                fragment_a TEXT NOT NULL,
-                fragment_b TEXT NOT NULL,
-                context_key TEXT NOT NULL,
-                observations INTEGER NOT NULL CHECK (observations >= 1),
-                last_observed_at TEXT NOT NULL,
-                PRIMARY KEY (fragment_a, fragment_b, context_key),
-                CHECK (fragment_a < fragment_b),
-                FOREIGN KEY (fragment_a, fragment_b)
-                    REFERENCES memory_association_evidence(fragment_a, fragment_b)
-                    ON DELETE CASCADE
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_association_context_utility (
-                fragment_a TEXT NOT NULL,
-                fragment_b TEXT NOT NULL,
-                context_key TEXT NOT NULL,
-                score REAL NOT NULL CHECK (score BETWEEN 0 AND 1),
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (fragment_a, fragment_b, context_key),
-                CHECK (fragment_a < fragment_b),
-                FOREIGN KEY (fragment_a, fragment_b)
-                    REFERENCES memory_association_evidence(fragment_a, fragment_b)
-                    ON DELETE CASCADE
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_association_feedback_batches (
-                operation_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                result_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_association_observations (
-                operation_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                result_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_sequence_transitions (
-                previous_fragment_id TEXT NOT NULL,
-                next_fragment_id TEXT NOT NULL,
-                context_key TEXT NOT NULL,
-                observations INTEGER NOT NULL CHECK (observations >= 1),
-                last_observed_at TEXT NOT NULL,
-                PRIMARY KEY (previous_fragment_id, next_fragment_id, context_key),
-                FOREIGN KEY (previous_fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE,
-                FOREIGN KEY (next_fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_sequence_batches (
-                operation_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                result_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_sequence_context_utility (
-                previous_fragment_id TEXT NOT NULL,
-                next_fragment_id TEXT NOT NULL,
-                context_key TEXT NOT NULL,
-                score REAL NOT NULL CHECK (score BETWEEN 0 AND 1),
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (previous_fragment_id, next_fragment_id, context_key),
-                FOREIGN KEY (previous_fragment_id, next_fragment_id, context_key)
-                    REFERENCES memory_sequence_transitions(previous_fragment_id, next_fragment_id, context_key)
-                    ON DELETE CASCADE
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_sequence_feedback_batches (
-                operation_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL,
-                result_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        self._db.execute("""
-            CREATE TABLE IF NOT EXISTS memory_fragment_revisions (
-                revision_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                fragment_id TEXT NOT NULL,
-                operation_id TEXT NOT NULL UNIQUE,
-                evidence_id TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                prior_content TEXT NOT NULL,
-                revised_content TEXT NOT NULL,
-                prior_confidence REAL NOT NULL CHECK (prior_confidence BETWEEN 0 AND 1),
-                revised_confidence REAL NOT NULL CHECK (revised_confidence BETWEEN 0 AND 1),
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE
-            )
-        """)
-        revision_columns = {
-            row["name"] for row in self._db.execute(
-                "PRAGMA table_info(memory_fragment_revisions)"
-            ).fetchall()
-        }
-        if "payload_json" not in revision_columns:
-            self._db.execute(
-                "ALTER TABLE memory_fragment_revisions "
-                "ADD COLUMN payload_json TEXT NOT NULL DEFAULT '{}'"
-            )
+            self._db.execute("PRAGMA busy_timeout = 5000")
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_feedback_batches (
+                    operation_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_fragments (
+                    id TEXT PRIMARY KEY,
+                    content TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    source_uri TEXT NOT NULL,
+                    importance REAL NOT NULL CHECK (importance BETWEEN 0 AND 1),
+                    confidence REAL NOT NULL CHECK (confidence BETWEEN 0 AND 1),
+                    access_count INTEGER NOT NULL DEFAULT 0 CHECK (access_count >= 0),
+                    created_at TEXT NOT NULL,
+                    last_accessed_at TEXT NOT NULL,
+                    pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+                    tags_json TEXT NOT NULL,
+                    related_ids_json TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_context_importance (
+                    fragment_id TEXT NOT NULL,
+                    context_key TEXT NOT NULL,
+                    score REAL NOT NULL CHECK (score BETWEEN 0 AND 1),
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (fragment_id, context_key),
+                    FOREIGN KEY (fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_context_feedback_batches (
+                    operation_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_context_feedback_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    operation_id TEXT NOT NULL,
+                    fragment_id TEXT NOT NULL,
+                    context_key TEXT NOT NULL,
+                    useful INTEGER NOT NULL CHECK (useful IN (0, 1)),
+                    before_score REAL NOT NULL CHECK (before_score BETWEEN 0 AND 1),
+                    after_score REAL NOT NULL CHECK (after_score BETWEEN 0 AND 1),
+                    created_at TEXT NOT NULL,
+                    UNIQUE (operation_id, fragment_id),
+                    FOREIGN KEY (fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_association_evidence (
+                    fragment_a TEXT NOT NULL,
+                    fragment_b TEXT NOT NULL,
+                    observations INTEGER NOT NULL CHECK (observations >= 1),
+                    contexts_json TEXT NOT NULL,
+                    last_observed_at TEXT NOT NULL,
+                    PRIMARY KEY (fragment_a, fragment_b),
+                    CHECK (fragment_a < fragment_b),
+                    FOREIGN KEY (fragment_a) REFERENCES memory_fragments(id) ON DELETE CASCADE,
+                    FOREIGN KEY (fragment_b) REFERENCES memory_fragments(id) ON DELETE CASCADE
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_association_context_evidence (
+                    fragment_a TEXT NOT NULL,
+                    fragment_b TEXT NOT NULL,
+                    context_key TEXT NOT NULL,
+                    observations INTEGER NOT NULL CHECK (observations >= 1),
+                    last_observed_at TEXT NOT NULL,
+                    PRIMARY KEY (fragment_a, fragment_b, context_key),
+                    CHECK (fragment_a < fragment_b),
+                    FOREIGN KEY (fragment_a, fragment_b)
+                        REFERENCES memory_association_evidence(fragment_a, fragment_b)
+                        ON DELETE CASCADE
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_association_context_utility (
+                    fragment_a TEXT NOT NULL,
+                    fragment_b TEXT NOT NULL,
+                    context_key TEXT NOT NULL,
+                    score REAL NOT NULL CHECK (score BETWEEN 0 AND 1),
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (fragment_a, fragment_b, context_key),
+                    CHECK (fragment_a < fragment_b),
+                    FOREIGN KEY (fragment_a, fragment_b)
+                        REFERENCES memory_association_evidence(fragment_a, fragment_b)
+                        ON DELETE CASCADE
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_association_feedback_batches (
+                    operation_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_association_observations (
+                    operation_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_sequence_transitions (
+                    previous_fragment_id TEXT NOT NULL,
+                    next_fragment_id TEXT NOT NULL,
+                    context_key TEXT NOT NULL,
+                    observations INTEGER NOT NULL CHECK (observations >= 1),
+                    last_observed_at TEXT NOT NULL,
+                    PRIMARY KEY (previous_fragment_id, next_fragment_id, context_key),
+                    FOREIGN KEY (previous_fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE,
+                    FOREIGN KEY (next_fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_sequence_batches (
+                    operation_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_sequence_context_utility (
+                    previous_fragment_id TEXT NOT NULL,
+                    next_fragment_id TEXT NOT NULL,
+                    context_key TEXT NOT NULL,
+                    score REAL NOT NULL CHECK (score BETWEEN 0 AND 1),
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (previous_fragment_id, next_fragment_id, context_key),
+                    FOREIGN KEY (previous_fragment_id, next_fragment_id, context_key)
+                        REFERENCES memory_sequence_transitions(previous_fragment_id, next_fragment_id, context_key)
+                        ON DELETE CASCADE
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_sequence_feedback_batches (
+                    operation_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS memory_fragment_revisions (
+                    revision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fragment_id TEXT NOT NULL,
+                    operation_id TEXT NOT NULL UNIQUE,
+                    evidence_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    prior_content TEXT NOT NULL,
+                    revised_content TEXT NOT NULL,
+                    prior_confidence REAL NOT NULL CHECK (prior_confidence BETWEEN 0 AND 1),
+                    revised_confidence REAL NOT NULL CHECK (revised_confidence BETWEEN 0 AND 1),
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (fragment_id) REFERENCES memory_fragments(id) ON DELETE CASCADE
+                )
+            """)
+            revision_columns = {
+                row["name"] for row in self._db.execute(
+                    "PRAGMA table_info(memory_fragment_revisions)"
+                ).fetchall()
+            }
+            if "payload_json" not in revision_columns:
+                self._db.execute(
+                    "ALTER TABLE memory_fragment_revisions "
+                    "ADD COLUMN payload_json TEXT NOT NULL DEFAULT '{}'"
+                )
             self._db.commit()
         except BaseException:
             self._db.close()
