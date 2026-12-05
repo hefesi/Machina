@@ -135,21 +135,25 @@ class VirtualBrain:
             if fragment_memory_path is not None:
                 self.fragment_memory = FragmentMemory(fragment_memory_path)
         except Exception:
-            # Construction owns only the resources it created. Release them in
-            # reverse acquisition order if any later store fails to initialize.
-            if self.fragment_memory is not None:
-                self.fragment_memory.close()
-            if self.curiosity_store is not None:
-                self.curiosity_store.close()
-            self.store.close()
+            # Preserve the initialization error while attempting every cleanup.
+            self._close_owned_resources(suppress_errors=True)
             raise
 
+    def _close_owned_resources(self, *, suppress_errors: bool = False) -> None:
+        """Close every resource owned by this brain, in reverse acquisition order."""
+        errors: list[Exception] = []
+        for resource in (self.fragment_memory, self.curiosity_store, self.store):
+            if resource is None:
+                continue
+            try:
+                resource.close()
+            except Exception as error:
+                errors.append(error)
+        if errors and not suppress_errors:
+            raise errors[0]
+
     def close(self) -> None:
-        if self.fragment_memory is not None:
-            self.fragment_memory.close()
-        if self.curiosity_store is not None:
-            self.curiosity_store.close()
-        self.store.close()
+        self._close_owned_resources()
 
     def __enter__(self) -> "VirtualBrain":
         return self
