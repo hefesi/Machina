@@ -103,7 +103,8 @@ class FragmentMemory:
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path)
-        self._db.row_factory = sqlite3.Row
+        try:
+            self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA busy_timeout = 5000")
         self._db.execute("""
             CREATE TABLE IF NOT EXISTS memory_feedback_batches (
@@ -285,7 +286,10 @@ class FragmentMemory:
                 "ALTER TABLE memory_fragment_revisions "
                 "ADD COLUMN payload_json TEXT NOT NULL DEFAULT '{}'"
             )
-        self._db.commit()
+            self._db.commit()
+        except BaseException:
+            self._db.close()
+            raise
         self._closed = False
 
     def close(self) -> None:
