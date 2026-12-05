@@ -81,6 +81,81 @@ class VirtualBrainLoopTests(unittest.TestCase):
         curiosity_store.close()
         event_store.close()
 
+    def test_constructor_rollback_preserves_primary_error_and_continues_cleanup(self) -> None:
+        from unittest.mock import patch
+        from machina.curiosity import CuriosityInvestigationStore
+        from machina.event_store import EventStore
+
+        curiosity_path = self.database_path.with_name("rollback-cleanup-curiosity.sqlite")
+        original_close = CuriosityInvestigationStore.close
+
+        def close_then_fail(store):
+            original_close(store)
+            raise RuntimeError("secondary cleanup failure")
+
+        with patch.object(CuriosityInvestigationStore, "close", close_then_fail):
+            with patch(
+                "machina.brain.FragmentMemory",
+                side_effect=RuntimeError("primary initialization failure"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "primary initialization failure"):
+                    VirtualBrain(
+                        self.database_path,
+                        curiosity_investigation_path=curiosity_path,
+                        fragment_memory_path=self.database_path.with_name("unused-fragments.sqlite"),
+                    )
+
+        event_store = EventStore(self.database_path)
+        curiosity_store = CuriosityInvestigationStore(curiosity_path)
+        curiosity_store.close()
+        event_store.close()
+
+    def test_close_attempts_every_owned_store_after_a_cleanup_failure(self) -> None:
+        from unittest.mock import patch
+        from machina.curiosity import CuriosityInvestigationStore
+        from machina.event_store import EventStore
+        from machina.fragment_memory import FragmentMemory
+
+        curiosity_path = self.database_path.with_name("close-curiosity.sqlite")
+        fragment_path = self.database_path.with_name("close-fragments.sqlite")
+        brain = VirtualBrain(
+            self.database_path,
+            curiosity_investigation_path=curiosity_path,
+            fragment_memory_path=fragment_path,
+        )
+        original_fragment_close = FragmentMemory.close
+        original_curiosity_close = CuriosityInvestigationStore.close
+        original_event_close = EventStore.close
+
+        def close_then_fail(close_method, resource):
+            close_method(resource)
+            raise RuntimeError("simulated close failure")
+
+        with patch.object(
+            brain.fragment_memory, "close",
+            side_effect=lambda: close_then_fail(original_fragment_close, brain.fragment_memory),
+        ) as fragment_close:
+            with patch.object(
+                brain.curiosity_store, "close",
+                side_effect=lambda: close_then_fail(original_curiosity_close, brain.curiosity_store),
+            ) as curiosity_close:
+                with patch.object(
+                    brain.store, "close",
+                    side_effect=lambda: close_then_fail(original_event_close, brain.store),
+                ) as event_close:
+                    with self.assertRaisesRegex(RuntimeError, "simulated close failure"):
+                        brain.close()
+
+        fragment_close.assert_called_once()
+        curiosity_close.assert_called_once()
+        event_close.assert_called_once()
+        event_store = EventStore(self.database_path)
+        curiosity_store = CuriosityInvestigationStore(curiosity_path)
+        fragment_memory = FragmentMemory(fragment_path)
+        fragment_memory.close()
+        curiosity_store.close()
+        event_store.close()
+
     def test_evaluated_explicit_fulfillment_updates_motivation_once_across_restart(self) -> None:
         def make_motivation():
             return MotivationSystem(drives=[
