@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -131,6 +132,88 @@ class CuriosityInvestigationStoreTests(unittest.TestCase):
                 remaining_unknowns="not a list", cycle_id="cycle-2",
             )
         self.assertEqual("open", self.store.get_investigation("inv-1")["status"])
+
+
+    def test_legacy_migration_adds_composite_follow_up_lookup_index(self):
+        legacy_path = Path(self.tmp.name) / "legacy-curiosity.sqlite3"
+        connection = sqlite3.connect(legacy_path)
+        connection.execute("""
+            CREATE TABLE curiosity_investigations (
+                investigation_id TEXT PRIMARY KEY,
+                gap_property TEXT NOT NULL,
+                question TEXT NOT NULL,
+                question_key TEXT NOT NULL,
+                hypothesis TEXT NOT NULL,
+                selection_reason TEXT NOT NULL,
+                cycle_id TEXT NOT NULL,
+                goal_id TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+                outcome TEXT,
+                answer_summary TEXT,
+                remaining_unknowns TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                closed_at TEXT
+            )
+        """)
+        connection.commit()
+        connection.close()
+
+        migrated = CuriosityInvestigationStore(legacy_path)
+        try:
+            columns = [
+                row["name"]
+                for row in migrated._db.execute(
+                    "PRAGMA index_info(idx_curiosity_parent_goal_sequence)"
+                )
+            ]
+            self.assertEqual(
+                ["parent_investigation_id", "goal_id", "lineage_sequence"],
+                columns,
+            )
+        finally:
+            migrated.close()
+
+
+    def test_initialization_failure_closes_connection_and_allows_reopen(self):
+        from unittest.mock import patch
+
+        real_connect = sqlite3.connect
+        connections = []
+
+        class FailingInitializationConnection:
+            def __init__(self, *args, **kwargs):
+                self.connection = real_connect(*args, **kwargs)
+                self.closed = False
+                connections.append(self)
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def executescript(self, script):
+                raise sqlite3.OperationalError("simulated schema initialization failure")
+
+            def close(self):
+                self.closed = True
+                self.connection.close()
+
+        with patch(
+            "machina.curiosity.sqlite3.connect",
+            side_effect=FailingInitializationConnection,
+        ):
+            with self.assertRaisesRegex(
+                sqlite3.OperationalError, "simulated schema initialization failure"
+            ):
+                CuriosityInvestigationStore(self.path)
+
+        self.assertEqual(1, len(connections))
+        self.assertTrue(connections[0].closed)
+
+        reopened = real_connect(self.path)
+        try:
+            self.assertIsNotNone(reopened.execute("PRAGMA user_version").fetchone())
+        finally:
+            reopened.close()
+
 
 
 if __name__ == "__main__":
