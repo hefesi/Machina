@@ -30,137 +30,141 @@ class CuriosityInvestigationStore:
         self.path = Path(database)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(self.path)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS curiosity_investigations (
-                investigation_id TEXT PRIMARY KEY,
-                gap_property TEXT NOT NULL,
-                question TEXT NOT NULL,
-                question_key TEXT NOT NULL,
-                hypothesis TEXT NOT NULL,
-                selection_reason TEXT NOT NULL,
-                cycle_id TEXT NOT NULL,
-                goal_id TEXT NOT NULL,
-                parent_investigation_id TEXT REFERENCES curiosity_investigations(investigation_id),
-                lineage_sequence INTEGER,
-                status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
-                outcome TEXT CHECK (outcome IS NULL OR outcome IN
-                    ('answered','partially_answered','unanswered','abandoned')),
-                answer_summary TEXT,
-                remaining_unknowns TEXT NOT NULL DEFAULT '[]',
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                closed_at TEXT
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_curiosity_one_open_question
-                ON curiosity_investigations(gap_property, question_key)
-                WHERE status = 'open';
-            CREATE INDEX IF NOT EXISTS idx_curiosity_question_history
-                ON curiosity_investigations(gap_property, question_key, created_at);
-            CREATE TABLE IF NOT EXISTS curiosity_evidence (
-                record_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                investigation_id TEXT NOT NULL REFERENCES
-                    curiosity_investigations(investigation_id),
-                evidence_ref TEXT NOT NULL,
-                finding TEXT NOT NULL,
-                cycle_id TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(investigation_id, evidence_ref)
-            );
-            CREATE TABLE IF NOT EXISTS curiosity_reviews (
-                review_id TEXT PRIMARY KEY,
-                investigation_id TEXT NOT NULL REFERENCES curiosity_investigations(investigation_id),
-                report TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            CREATE TABLE IF NOT EXISTS curiosity_closures (
-                investigation_id TEXT PRIMARY KEY REFERENCES
-                    curiosity_investigations(investigation_id),
-                cycle_id TEXT NOT NULL,
-                closed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            """
-        )
-        # Additive migrations keep historical investigations intact. The explicit
-        # sequence preserves insertion order even if SQLite later rewrites rowids
-        # (for example during VACUUM). Existing databases avoid a write lock on
-        # every open; only connections that observe incomplete migration work
-        # enter the serialized schema-upgrade transaction.
-        columns = {
-            row["name"]
-            for row in self._db.execute("PRAGMA table_info(curiosity_investigations)")
-        }
-        indexes = {
-            row["name"]
-            for row in self._db.execute("PRAGMA index_list(curiosity_investigations)")
-        }
-        needs_migration = (
-            "parent_investigation_id" not in columns
-            or "lineage_sequence" not in columns
-            or "idx_curiosity_lineage_sequence" not in indexes
-            or "idx_curiosity_parent_investigation" not in indexes
-            or "idx_curiosity_parent_goal_sequence" not in indexes
-        )
-        if "lineage_sequence" in columns:
-            needs_migration = needs_migration or (
-                self._db.execute(
-                    "SELECT 1 FROM curiosity_investigations "
-                    "WHERE lineage_sequence IS NULL LIMIT 1"
-                ).fetchone() is not None
+        try:
+            self._db.row_factory = sqlite3.Row
+            self._db.execute("PRAGMA foreign_keys = ON")
+            self._db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS curiosity_investigations (
+                    investigation_id TEXT PRIMARY KEY,
+                    gap_property TEXT NOT NULL,
+                    question TEXT NOT NULL,
+                    question_key TEXT NOT NULL,
+                    hypothesis TEXT NOT NULL,
+                    selection_reason TEXT NOT NULL,
+                    cycle_id TEXT NOT NULL,
+                    goal_id TEXT NOT NULL,
+                    parent_investigation_id TEXT REFERENCES curiosity_investigations(investigation_id),
+                    lineage_sequence INTEGER,
+                    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+                    outcome TEXT CHECK (outcome IS NULL OR outcome IN
+                        ('answered','partially_answered','unanswered','abandoned')),
+                    answer_summary TEXT,
+                    remaining_unknowns TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    closed_at TEXT
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_curiosity_one_open_question
+                    ON curiosity_investigations(gap_property, question_key)
+                    WHERE status = 'open';
+                CREATE INDEX IF NOT EXISTS idx_curiosity_question_history
+                    ON curiosity_investigations(gap_property, question_key, created_at);
+                CREATE TABLE IF NOT EXISTS curiosity_evidence (
+                    record_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    investigation_id TEXT NOT NULL REFERENCES
+                        curiosity_investigations(investigation_id),
+                    evidence_ref TEXT NOT NULL,
+                    finding TEXT NOT NULL,
+                    cycle_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(investigation_id, evidence_ref)
+                );
+                CREATE TABLE IF NOT EXISTS curiosity_reviews (
+                    review_id TEXT PRIMARY KEY,
+                    investigation_id TEXT NOT NULL REFERENCES curiosity_investigations(investigation_id),
+                    report TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS curiosity_closures (
+                    investigation_id TEXT PRIMARY KEY REFERENCES
+                        curiosity_investigations(investigation_id),
+                    cycle_id TEXT NOT NULL,
+                    closed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                """
             )
-        if needs_migration:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                columns = {
-                    row["name"]
-                    for row in self._db.execute("PRAGMA table_info(curiosity_investigations)")
-                }
-                if "parent_investigation_id" not in columns:
+            # Additive migrations keep historical investigations intact. The explicit
+            # sequence preserves insertion order even if SQLite later rewrites rowids
+            # (for example during VACUUM). Existing databases avoid a write lock on
+            # every open; only connections that observe incomplete migration work
+            # enter the serialized schema-upgrade transaction.
+            columns = {
+                row["name"]
+                for row in self._db.execute("PRAGMA table_info(curiosity_investigations)")
+            }
+            indexes = {
+                row["name"]
+                for row in self._db.execute("PRAGMA index_list(curiosity_investigations)")
+            }
+            needs_migration = (
+                "parent_investigation_id" not in columns
+                or "lineage_sequence" not in columns
+                or "idx_curiosity_lineage_sequence" not in indexes
+                or "idx_curiosity_parent_investigation" not in indexes
+                or "idx_curiosity_parent_goal_sequence" not in indexes
+            )
+            if "lineage_sequence" in columns:
+                needs_migration = needs_migration or (
                     self._db.execute(
-                        "ALTER TABLE curiosity_investigations "
-                        "ADD COLUMN parent_investigation_id TEXT "
-                        "REFERENCES curiosity_investigations(investigation_id)"
-                    )
-                if "lineage_sequence" not in columns:
+                        "SELECT 1 FROM curiosity_investigations "
+                        "WHERE lineage_sequence IS NULL LIMIT 1"
+                    ).fetchone() is not None
+                )
+            if needs_migration:
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    columns = {
+                        row["name"]
+                        for row in self._db.execute("PRAGMA table_info(curiosity_investigations)")
+                    }
+                    if "parent_investigation_id" not in columns:
+                        self._db.execute(
+                            "ALTER TABLE curiosity_investigations "
+                            "ADD COLUMN parent_investigation_id TEXT "
+                            "REFERENCES curiosity_investigations(investigation_id)"
+                        )
+                    if "lineage_sequence" not in columns:
+                        self._db.execute(
+                            "ALTER TABLE curiosity_investigations ADD COLUMN lineage_sequence INTEGER"
+                        )
+
+                    next_sequence = self._db.execute(
+                        "SELECT COALESCE(MAX(lineage_sequence), 0) + 1 "
+                        "FROM curiosity_investigations"
+                    ).fetchone()[0]
+                    legacy_rows = self._db.execute(
+                        "SELECT investigation_id FROM curiosity_investigations "
+                        "WHERE lineage_sequence IS NULL ORDER BY rowid"
+                    ).fetchall()
+                    for row in legacy_rows:
+                        self._db.execute(
+                            "UPDATE curiosity_investigations SET lineage_sequence=? "
+                            "WHERE investigation_id=?",
+                            (next_sequence, row["investigation_id"]),
+                        )
+                        next_sequence += 1
+
                     self._db.execute(
-                        "ALTER TABLE curiosity_investigations ADD COLUMN lineage_sequence INTEGER"
+                        "CREATE UNIQUE INDEX IF NOT EXISTS idx_curiosity_lineage_sequence "
+                        "ON curiosity_investigations(lineage_sequence)"
                     )
-
-                next_sequence = self._db.execute(
-                    "SELECT COALESCE(MAX(lineage_sequence), 0) + 1 "
-                    "FROM curiosity_investigations"
-                ).fetchone()[0]
-                legacy_rows = self._db.execute(
-                    "SELECT investigation_id FROM curiosity_investigations "
-                    "WHERE lineage_sequence IS NULL ORDER BY rowid"
-                ).fetchall()
-                for row in legacy_rows:
                     self._db.execute(
-                        "UPDATE curiosity_investigations SET lineage_sequence=? "
-                        "WHERE investigation_id=?",
-                        (next_sequence, row["investigation_id"]),
+                        "CREATE INDEX IF NOT EXISTS idx_curiosity_parent_investigation "
+                        "ON curiosity_investigations(parent_investigation_id)"
                     )
-                    next_sequence += 1
+                    self._db.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_curiosity_parent_goal_sequence "
+                        "ON curiosity_investigations("
+                        "parent_investigation_id, goal_id, lineage_sequence)"
+                    )
+                    self._db.commit()
+                except Exception:
+                    self._db.rollback()
+                    raise
 
-                self._db.execute(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_curiosity_lineage_sequence "
-                    "ON curiosity_investigations(lineage_sequence)"
-                )
-                self._db.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_curiosity_parent_investigation "
-                    "ON curiosity_investigations(parent_investigation_id)"
-                )
-                self._db.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_curiosity_parent_goal_sequence "
-                    "ON curiosity_investigations("
-                    "parent_investigation_id, goal_id, lineage_sequence)"
-                )
-                self._db.commit()
-            except Exception:
-                self._db.rollback()
-                raise
-
+        except Exception:
+            self._db.close()
+            raise
     def close(self) -> None:
         self._db.close()
 
