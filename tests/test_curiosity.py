@@ -174,5 +174,47 @@ class CuriosityInvestigationStoreTests(unittest.TestCase):
             migrated.close()
 
 
+    def test_initialization_failure_closes_connection_and_allows_reopen(self):
+        from unittest.mock import patch
+
+        real_connect = sqlite3.connect
+        connections = []
+
+        class FailingInitializationConnection:
+            def __init__(self, *args, **kwargs):
+                self.connection = real_connect(*args, **kwargs)
+                self.closed = False
+                connections.append(self)
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def executescript(self, script):
+                raise sqlite3.OperationalError("simulated schema initialization failure")
+
+            def close(self):
+                self.closed = True
+                self.connection.close()
+
+        with patch(
+            "machina.curiosity.sqlite3.connect",
+            side_effect=FailingInitializationConnection,
+        ):
+            with self.assertRaisesRegex(
+                sqlite3.OperationalError, "simulated schema initialization failure"
+            ):
+                CuriosityInvestigationStore(self.path)
+
+        self.assertEqual(1, len(connections))
+        self.assertTrue(connections[0].closed)
+
+        reopened = real_connect(self.path)
+        try:
+            self.assertIsNotNone(reopened.execute("PRAGMA user_version").fetchone())
+        finally:
+            reopened.close()
+
+
+
 if __name__ == "__main__":
     unittest.main()
